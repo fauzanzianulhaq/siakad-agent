@@ -35,6 +35,25 @@ PHRASE_SYNONYMS = {
     r"\bdaftar wisuda\b": "pendaftaran wisuda pelaksanaan wisuda",
     r"\bcuti berapa hari\b": "cuti berapa lama maksimal semester batas waktu cuti",
 }
+def _load_pretrained_compat(loader_fn, model_name: str):
+    """Muat model Hugging Face dengan aman di PyTorch 2.6+ (termasuk checkpoint lama < PyTorch 1.6)."""
+    try:
+        return loader_fn(model_name, use_safetensors=True)
+    except Exception:
+        pass
+
+    orig_torch_load = torch.load
+
+    def _compat_torch_load(*args, **kwargs):
+        kwargs["weights_only"] = False
+        kwargs.pop("mmap", None)
+        return orig_torch_load(*args, **kwargs)
+
+    torch.load = _compat_torch_load
+    try:
+        return loader_fn(model_name)
+    finally:
+        torch.load = orig_torch_load
 
 
 class AcademicSOPNavigatorAgent:
@@ -65,12 +84,16 @@ class AcademicSOPNavigatorAgent:
 
         # Load IndoBERT Encoder (Semantic Router)
         self.tokenizer = AutoTokenizer.from_pretrained(self.encoder_model_name)
-        self.encoder = AutoModel.from_pretrained(self.encoder_model_name)
+        self.encoder = _load_pretrained_compat(
+            AutoModel.from_pretrained, self.encoder_model_name
+        )
         self.encoder.eval()
 
         # Load IndoBERT Extractive QA
         self.qa_tokenizer = AutoTokenizer.from_pretrained(self.qa_model_name)
-        self.qa_model = AutoModelForQuestionAnswering.from_pretrained(self.qa_model_name)
+        self.qa_model = _load_pretrained_compat(
+            AutoModelForQuestionAnswering.from_pretrained, self.qa_model_name
+        )
         self.qa_model.eval()
 
         # Dual-view text
